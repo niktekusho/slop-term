@@ -1,4 +1,20 @@
 #!/bin/sh
+# The repo is public, so the private names to block stay in an untracked file.
+patterns=$(git rev-parse --git-path info/private-patterns)
+# A Windows editor can save CRLF, and a name that ends in CR never matches.
+names=$(cat "$patterns" 2>/dev/null | tr -d '\r')
+if [ -z "$names" ]; then
+  echo "No private names in $patterns. See \"Set up the commit hook\" in README.md." >&2
+  exit 1
+fi
+changes=$(git diff --cached -U0 --no-ext-diff --no-color) || exit 1
+printf '%s\n' "$changes" | grep '^+' | grep -aniE -e "$names"
+case $? in
+  0) echo "Private details in the staged changes: use placeholders." >&2; exit 1 ;;
+  1) ;;
+  *) echo "The private details check failed." >&2; exit 1 ;;
+esac
+
 # Runs the tests of the staged source files and of the files that import them.
 staged=$(git diff --cached --name-only --diff-filter=d -- 'src/*.ts' 'src/*.tsx')
 pnpm lint && pnpm typecheck || exit 1
