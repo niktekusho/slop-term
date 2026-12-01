@@ -27,3 +27,12 @@ _Avoid_: file browser, SSH-browser, SFTP browser
 **Credential provider**: A source the app reads secrets (password or key passphrase) from and saves them to. The OS keychain is one; an external password manager is another. A provider may refuse writes.
 
 **Credential reference**: What a Saved session stores instead of a secret: which Credential provider to ask, the id of the entry there, and whether the secret is a password or a key passphrase. A Saved session has at most one; several Saved sessions can point at the same entry.
+
+**Saved key passphrase**: The passphrase of one key file, saved on one machine for every Saved session that uses that key. It belongs to the key, not to a Saved session, so it is not a Credential reference and does not sync.
+_Avoid_: key credential, second reference
+
+**Key login setup**: The action that puts a public key in the host account's `authorized_keys` and points the Saved session at that key, so later logins skip the password. It adds one line and removes no line it did not add itself, because many host accounts are shared.
+_Avoid_: ssh-copy-id, key install
+
+**Key login offer**: The question shown in a Tab after a password login, asking whether to run Key login setup for that Saved session. The user can accept it, put it off until the app restarts, or decline it for that Saved session on this machine.
+_Avoid_: key prompt, key popup

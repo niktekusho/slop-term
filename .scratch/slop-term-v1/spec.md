@@ -131,7 +131,7 @@ A one-time MobaXterm import shows a preview of every session before writing anyt
 70. As the user, I want a Saved session to point at a secret in a Credential provider instead of storing it, so that synced files never hold secrets.
 71. As the user, I want the app to read the secret on every connect and never cache provider secrets, so that a changed password takes effect at once.
 72. As the user, I want to connect without being asked when the reference reads fine, so that most connects are one click.
-73. As the user, I want to be asked on connect when there's no reference, with "Save to: keychain / KeePass / don't save" and keychain as default, so that saving is the easy path.
+73. As the user, I want to be asked on connect when there's no reference, with "Save to: keychain / KeePass / don't save" and keychain as default, so that saving is the easy path. A key's passphrase follows story 153 instead.
 74. As the user, I want a failed read to show the reason and ask, offering to save under the same reference for the keychain, so that a missing entry on this machine is easy to fix.
 75. As the user, I want a failed login with a saved secret to ask again with an "Update saved secret" checkbox, and for TPM to tell me to update the entry in TPM instead, so that I can recover from a changed password.
 76. As the user, I want a provider that refuses a write to say why in one line where I tried to save, and still use what I typed for this connection, so that a refusal never blocks me.
@@ -234,6 +234,16 @@ A one-time MobaXterm import shows a preview of every session before writing anyt
 146. As the user, I want `npm run start:profile` to open inspectors on the main and back-end processes, so that I can profile from the first build.
 147. As the user, I want a profiling panel under the terminal (Ctrl+Shift+M / Cmd+Shift+M) listing CPU and memory per process every 2 seconds, with a button that records a Chrome trace to a file, so that I can see where memory goes.
 
+### Key login setup
+
+148. As the user, I want a "Key login?" chip in a Tab's header after a password login on a Managed Saved session, with Set up key login…, Not now and Never for this host, so that I can switch a host to key login without it ever happening by itself on a shared account.
+149. As the user, I want no offer after a TPM-backed, key, agent or 2FA login, "Not now" to last until I quit, and "Never" to stick on this machine, so that the offer stays out of the way.
+150. As the user, I want a lock icon in the header that tells me how the Tab logged in and starts Key login setup by hand when I didn't log in with a key, so that I don't have to guess which key a host uses.
+151. As the user, I want to pick an existing `~/.ssh/*.pub` key or create a new ED25519 key under a name I choose, and see the exact line before it is added, so that I know what other users of the account will see.
+152. As the user, I want setup to check the host first, prove the key with a real login, remove its own line if the host refuses the key, and only then point the Saved session at the key, so that a failed setup leaves nothing broken behind.
+153. As the user, I want a key's passphrase saved once per key file in this machine's keychain, next to each Saved session's password reference, so that a key with a passphrase works on many hosts without an SSH agent and the password stays as the fallback.
+154. As the user, I want the setup dialog to explain how to use the SSH agent instead, so that I can choose it on machines where I can turn it on.
+
 ## Implementation Decisions
 
 ### Stack and processes
@@ -300,7 +310,8 @@ interface CredentialProvider {
 - A Saved session has at most one reference. Only Managed hosts and Local shell sessions carry Sidecar data; Hand-written hosts carry none.
 - A new keychain entry is named after what the secret unlocks, so the user can find it in the OS keychain: `user@host` for a password (`user@host-port` when the port isn't 22), `passphrase-<key file name>` for a passphrase. The name keeps only letters, digits and `._@-`, because keychains differ in which characters they accept. A name already in use gets `-2`, `-3` and so on, so a save never overwrites another entry. The reference stores the entry id, so renaming the alias or changing `HostName` later never orphans the secret; the entry keeps its old name.
 - Provider secrets are never cached. Exceptions: a password the user typed stays in back-end memory for its Tab's lifetime (or until a typed `ssh` exits), and an unlocked KeePass database stays in memory until quit, sleep, screen lock or "Lock KeePass".
-- Ask rules: no reference asks on connect with "Save to"; a reference that reads fine connects; a failed read shows the reason and asks; a failed login asks with "Update saved secret". Keychain is the default on every "Save to".
+- A Saved key passphrase isn't a Credential reference. It is a keychain entry on this machine that the app finds from the key file's path, so the Sidecar file holds nothing about it. Its name starts with `key-`, then has the key file name and a short hash of the full path, so keys with the same name in different folders don't collide and it never takes the name of a reference's `passphrase-` entry. Managed Saved sessions use it for a locked key when they have no passphrase reference. If it is missing or wrong, the app asks and offers to save or update it, in the keychain only. Transfer connections use it and never ask. Deleting a Saved session never deletes it.
+- Ask rules, except for a Saved key passphrase: no reference asks on connect with "Save to"; a reference that reads fine connects; a failed read shows the reason and asks; a failed login asks with "Update saved secret". Keychain is the default on every "Save to".
 - Write order when saving from a prompt: the secret first; if the provider refuses, nothing else is written; then the config files; a config conflict keeps the saved secret.
 - Deleting the last Saved session pointing at a keychain or KeePass entry shows an unticked "Also delete the saved secret" checkbox, never for TPM and never when another session shares the entry. A KeePass delete moves the entry to the Recycle Bin when the database has one.
 - Username check: attaching a TPM or KeePass entry copies its username into `User`; on connect a mismatch blocks with the "Use `bob`" button; an entry with no username skips the check.
@@ -314,6 +325,16 @@ interface CredentialProvider {
 - Host keys: the name is the resolved `HostName` or `HostKeyAlias`, as `[host]:port` when the port isn't 22. Saved key types go first in `ssh2`'s host key list. `StrictHostKeyChecking accept-new`/`no` save unknown keys silently; `UserKnownHostsFile /dev/null` saves nothing; a changed key always blocks. Hashed entries are written when `HashKnownHosts yes` applies. `@cert-authority` and `@revoked` lines are ignored and kept.
 - Reconnect is a connect: it re-reads the Saved session and the secret, reuses a typed password and the Tab's accepted host key, and asks again for keyboard-interactive prompts.
 - Exit rule: code 0 in a session with no command closes the Tab; anything else keeps it with "process exited with code N".
+- `IdentitiesOnly yes` limits login to the `IdentityFile` keys, read from the file or from agent keys that match them.
+
+### Key login setup
+
+- Only for Managed Saved sessions. The offer is a header chip shown on a new Tab after a `password` login, or a one-hidden-prompt `keyboard-interactive` login, whose password was typed or came from the keychain or KeePass. "Not now" is kept in memory until quit, and "Never" in `settings.json` keyed by alias. One Tab per Saved session shows it at a time.
+- The header's lock popover shows the login method and the accepted host key. It has "Set up key login…" unless the Tab logged in with a key, and on a Hand-written host it says "Move <alias> into slop-term to set up key login".
+- Keys: an existing `~/.ssh/*.pub` with its private key, or a new ED25519 key with no passphrase, not added to the agent. A new key goes in `~/.ssh` under an editable file name that starts as `id_ed25519_<alias>`. A path, a name SSH uses itself (such as `config`, `known_hosts` or `authorized_keys`), or a name whose private key or `.pub` file exists disables **Add key**. Creating the key also fails if either file has appeared since, so nothing is overwritten. The line's comment is `<local user>@<machine> slop-term <date>`.
+- An existing key with a passphrase that the agent doesn't hold uses its Saved key passphrase, or asks with "Save in keychain on this machine" ticked. It must unlock the key before anything changes on the host, and is saved only after the test login works.
+- "Use the SSH agent instead" shows steps to copy, and the app runs none of them. It has its own low-priority ticket.
+- Checklist, on the Tab's connection except for the test login and the local steps: the host lists `publickey`, a public-key query shows whether the key is already accepted, and home, `~/.ssh` and `authorized_keys` aren't group- or world-writable; created the key; appended (creating `~/.ssh` 700 and the file 600 when missing); logged in on a second connection with only that key and the Tab's host key, which on refusal removes this run's line; wrote `IdentityFile` and `IdentitiesOnly yes`, keeping the Credential reference.
 
 ### Local shells
 
@@ -434,11 +455,11 @@ The look decisions came from prototypes on unmerged local branches; they are the
 - Smart Ctrl+C. The user wants it as an option after v1.
 - Syncing KeePass groups with the app's folders.
 - KeePass key files and YubiKey.
-- Setting up key login (creating a key and adding it to `authorized_keys`).
 - `SSH_ASKPASS` capture of passwords typed into the terminal's `ssh`.
 - Changing file permissions in the SFTP pane, dragging files out of it, and switching the pane to a chained `ssh` host.
 - A settings dialog, configurable shortcuts, theme pickers and a configurable list of default options for new sessions.
 - Multi-select in the tree.
+- A passphrase for keys the app creates. `ssh-keygen` covers it: setup accepts an existing key with a passphrase.
 
 ## Further Notes
 

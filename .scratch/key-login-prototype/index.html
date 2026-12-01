@@ -1,0 +1,393 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throw away. Three variants of the Key login offer inside an SSH Tab,
+  each paired with a different way to show "how did I log in". Switch with ?variant=A|B|C,
+  the bottom bar, or the arrow keys. Open this file in a browser: no build step.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Key login offer</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --canvas: light-dark(#ffffff, #0d1117);
+    --canvas-subtle: light-dark(#f6f8fa, #161b22);
+    --overlay: light-dark(#ffffff, #161b22);
+    --fg: light-dark(#1f2328, #e6edf3);
+    --fg-muted: light-dark(#656d76, #7d8590);
+    --border: light-dark(#d0d7de, #30363d);
+    --button: light-dark(#f6f8fa, #21262d);
+    --button-hover: light-dark(#f3f4f6, #30363d);
+    --button-border: light-dark(rgb(31 35 40 / 15%), rgb(240 246 252 / 10%));
+    --row-hover: light-dark(rgb(208 215 222 / 32%), rgb(177 186 196 / 12%));
+    --row-selected: light-dark(rgb(208 215 222 / 48%), rgb(177 186 196 / 20%));
+    --shadow: light-dark(rgb(140 149 159 / 20%), rgb(1 4 9 / 75%));
+    --faint: light-dark(#818b98, #6e7681);
+    --teal: light-dark(#1b7c83, #39c5cf);
+    --warn: light-dark(#9a6700, #d29922);
+    --accent: light-dark(#1f883d, #238636);
+    font: 13px system-ui, sans-serif;
+    color: var(--fg);
+    background: var(--canvas);
+  }
+  html, body { height: 100%; margin: 0; background: var(--canvas); }
+  button { font: inherit; color: inherit; }
+  code, .term { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12px; }
+
+  .window { display: grid; grid-template-columns: 260px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+  .tree { grid-row: 1 / -1; background: var(--canvas-subtle); border-right: 1px solid var(--border); overflow: auto; position: relative; }
+  .tree ul { list-style: none; margin: 0; padding: 0; }
+  .group { margin: 8px 0 2px; padding: 0 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--fg-muted); }
+  .row { display: flex; gap: 6px; align-items: center; padding: 3px 12px; cursor: default; }
+  .row:hover { background: var(--row-hover); }
+  .row[aria-current='true'] { background: var(--row-selected); }
+  .row.tabrow { padding-left: 28px; }
+  .row .detail { color: var(--fg-muted); margin-left: auto; }
+
+  .header { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--canvas-subtle); white-space: nowrap; position: relative; }
+  .header .name { font-weight: 600; }
+  .header .where { color: var(--fg-muted); }
+  .terminals { position: relative; min-width: 0; display: flex; flex-direction: column; }
+  .term { flex: 1; margin: 0; padding: 8px 12px; overflow: auto; white-space: pre-wrap; }
+  .term .dim { color: var(--faint); }
+
+  .btn { padding: 3px 12px; background: var(--button); border: 1px solid var(--button-border); border-radius: 6px; cursor: pointer; }
+  .btn:hover { background: var(--button-hover); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .link { background: none; border: 0; padding: 0; color: var(--fg-muted); cursor: pointer; text-decoration: underline; }
+
+  /* A: floating card, the app's existing `.question` look */
+  .question { position: absolute; top: 8px; right: 16px; z-index: 1; max-width: 340px; padding: 12px; background: var(--overlay); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); }
+  .question h3 { margin: 0 0 6px; font-size: 13px; }
+  .question p { margin: 0 0 12px; color: var(--fg-muted); line-height: 1.4; }
+  .question .actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+
+  /* B: one-line strip under the header, the terminal moves down */
+  .strip { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--canvas-subtle); flex-wrap: wrap; }
+  .strip .text { flex: 1; min-width: 200px; }
+  .strip .text small { color: var(--fg-muted); }
+
+  /* C: a chip in the header that opens a menu, nothing covers the terminal */
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--teal); color: var(--teal); border-radius: 999px; background: none; cursor: pointer; font-size: 12px; }
+  .popover, .menu { position: absolute; z-index: 5; min-width: 220px; padding: 4px 0; background: var(--overlay); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); }
+  .popover { padding: 10px 12px; max-width: 320px; white-space: normal; }
+  .popover p { margin: 0 0 8px; color: var(--fg-muted); line-height: 1.4; }
+  .menu button { display: block; width: 100%; text-align: left; padding: 4px 12px; background: none; border: 0; cursor: pointer; }
+  .menu button:hover:not(:disabled) { background: var(--row-hover); }
+  .menu button:disabled { color: var(--fg-muted); cursor: default; }
+  .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+
+  .icon-btn { background: none; border: 0; padding: 2px; cursor: pointer; color: var(--fg-muted); display: inline-flex; border-radius: 4px; }
+  .icon-btn:hover { background: var(--button-hover); color: var(--fg); }
+  .header { overflow: visible; }
+  .hastip { text-decoration: underline dotted; cursor: help; position: relative; }
+  .hastip:hover::after, .hastip:focus::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 5; padding: 4px 8px; background: var(--fg); color: var(--canvas); border-radius: 4px; font-size: 12px; white-space: nowrap; }
+  .tip { position: absolute; z-index: 5; padding: 4px 8px; background: var(--fg); color: var(--canvas); border-radius: 4px; font-size: 12px; white-space: nowrap; }
+
+  .modal-back { position: fixed; inset: 0; background: rgb(0 0 0 / 30%); display: grid; place-items: center; z-index: 10; }
+  .modal { background: var(--overlay); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; width: min(420px, calc(100% - 32px)); }
+  .modal h2 { margin: 0 0 8px; font-size: 15px; }
+  .modal { width: min(560px, calc(100% - 32px)); }
+  .muted { color: var(--fg-muted); }
+  .opts { display: flex; flex-direction: column; gap: 4px; }
+  .opt { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .keys { margin-left: 22px; display: flex; flex-direction: column; gap: 2px; }
+  .line { margin: 4px 0 0; padding: 6px 8px; background: var(--canvas-subtle); border: 1px solid var(--border); border-radius: 6px; font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; }
+  .checklist { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 4px; }
+  .checklist .mark { display: inline-block; width: 14px; }
+  .checklist .ok .mark { color: var(--accent); }
+  .checklist .fail .mark, .checklist .fail .reason { color: var(--warn); }
+  .checklist .skip, .checklist .wait { color: var(--fg-muted); }
+  .checklist .reason { margin: 2px 0 0 20px; line-height: 1.4; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 16px; }
+  .btn:disabled { opacity: 0.5; cursor: default; }
+
+  /* Prototype chrome, not part of the design */
+  .proto { position: fixed; z-index: 20; background: #111; color: #eee; border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / 40%); font-size: 12px; }
+  .proto button { background: #333; color: #eee; border: 0; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  .proto button:hover { background: #555; }
+  .switcher { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+  .controls { bottom: 12px; right: 12px; padding: 10px; width: 250px; }
+  .controls label { display: block; margin: 2px 0; }
+  .controls .row2 { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0; }
+  .controls pre { margin: 6px 0 0; padding: 6px; background: #222; border-radius: 6px; white-space: pre-wrap; font-size: 11px; }
+
+  @media (max-width: 700px) {
+    .window { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0, 1fr); }
+    .tree { grid-row: auto; max-height: 120px; }
+    .controls { width: auto; left: 12px; bottom: 60px; }
+  }
+</style>
+</head>
+<body>
+<div class="window">
+  <nav class="tree" aria-label="Sessions">
+    <div class="group">Demo</div>
+    <ul>
+      <li><div class="row">demo-host</div></li>
+      <li><div class="row tabrow" id="tabrow" aria-current="true">Tab 1 <span class="detail">alice</span></div></li>
+      <li><div class="row">demo-host-2</div></li>
+    </ul>
+    <div class="group">Shared</div>
+    <ul><li><div class="row">build-01</div></li></ul>
+  </nav>
+  <div class="header" id="header"></div>
+  <main class="terminals" id="terminals"></main>
+</div>
+<div id="layer"></div>
+
+<div class="proto switcher" aria-label="Prototype variant switcher">
+  <button id="prev" aria-label="Previous variant">&larr;</button>
+  <span id="vlabel"></span>
+  <button id="next" aria-label="Next variant">&rarr;</button>
+</div>
+<div class="proto controls" aria-label="Prototype controls">
+  <strong>Simulate</strong>
+  <label>Login method
+    <select id="method">
+      <option value="password-keychain">password (keychain)</option>
+      <option value="password-typed">password (typed)</option>
+      <option value="password-tpm">password (TPM)</option>
+      <option value="key-agent">key ~/.ssh/id_ed25519 (agent)</option>
+      <option value="kbd-2fa">keyboard-interactive (2FA)</option>
+    </select>
+  </label>
+  <label>Setup outcome
+    <select id="outcome">
+      <option value="ok">works</option>
+      <option value="present">key already there</option>
+      <option value="nopubkey">host doesn't allow key logins</option>
+      <option value="perms">~/.ssh writable by others</option>
+      <option value="readonly">can't write authorized_keys</option>
+      <option value="refused">host refuses the key</option>
+      <option value="conflict">config changed on disk</option>
+    </select>
+  </label>
+  <div class="row2">
+    <button data-sim="newTab">New Tab</button>
+    <button data-sim="reconnect">Reconnect</button>
+    <button data-sim="restart">Restart app</button>
+    <button data-sim="reset">Reset all</button>
+  </div>
+  <div>Right-click the Tab row in the tree for the Tab menu.</div>
+  <pre id="state"></pre>
+</div>
+
+<script>
+const VARIANTS = { A: 'Corner card + header tooltip', B: 'Header strip + lock popover', C: 'Header chip + Tab menu line', D: 'Header chip + lock popover with setup' };
+const keys = Object.keys(VARIANTS);
+const METHOD_TEXT = {
+  'password-keychain': 'Logged in with password (keychain)',
+  'password-typed': 'Logged in with password (typed)',
+  'password-tpm': 'Logged in with password (TPM entry 4812)',
+  'key-agent': 'Logged in with key ~/.ssh/id_ed25519 (agent)',
+  'kbd-2fa': 'Logged in with keyboard-interactive (2 questions)',
+};
+
+const s = {
+  variant: new URLSearchParams(location.search).get('variant') ?? 'A',
+  method: 'password-keychain',
+  declined: false, // settings.json, per machine
+  notNow: false,   // memory, until the app restarts
+  offer: false,    // shown on the current Tab
+  open: null,      // 'tip' | 'popover' | 'menu' | 'chipmenu' | 'setup'
+  log: [],
+  outcome: 'ok',
+  keyFile: null,   // set by a successful setup: the next Tab logs in with it
+  setup: null,     // { choice, key, steps: [{ text, status, reason }], done }
+};
+const KEYS = [
+  { file: '~/.ssh/id_ed25519', type: 'ED25519', fp: 'SHA256:mF3k…Qz8', agent: true },
+  { file: '~/.ssh/id_rsa', type: 'RSA 4096', fp: 'SHA256:9aLx…T2c', agent: false },
+];
+const NEW_KEY = '~/.ssh/id_ed25519_demo-host';
+const lineFor = (file) => `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${file === NEW_KEY ? 'Hq7v' : 'Kd2m'}…Xq alice@laptop slop-term 2026-11-13`;
+if (!VARIANTS[s.variant]) s.variant = 'A';
+
+const offerAllowed = () =>
+  ['password-keychain', 'password-typed'].includes(s.method) && !s.declined && !s.notNow;
+
+function sim(what) {
+  s.open = null;
+  if (what === 'newTab' && s.keyFile) { s.method = 'key-file'; METHOD_TEXT['key-file'] = `Logged in with key ${s.keyFile} (IdentityFile)`; }
+  if (what === 'newTab') { s.offer = offerAllowed(); s.log.push('new Tab: offer ' + (s.offer ? 'shown' : 'not shown')); }
+  if (what === 'reconnect') s.log.push('reconnect: offer unchanged');
+  if (what === 'restart') { s.notNow = false; s.offer = false; s.log.push('restart: "Not now" forgotten'); }
+  if (what === 'reset') { Object.assign(s, { declined: false, notNow: false, offer: false, log: [], keyFile: null, method: 'password-keychain' }); }
+  render();
+}
+function answer(a) {
+  s.offer = false; s.open = null;
+  if (a === 'setup') { s.open = 'setup'; s.setup = { choice: null, key: KEYS[0].file, steps: null }; }
+  if (a === 'notNow') s.notNow = true;
+  if (a === 'never') s.declined = true;
+  s.log.push('answer: ' + a);
+  render();
+}
+
+const keyIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.5 0a5.5 5.5 0 1 1-1.8 10.7L7.4 12H6v1.5H4.5V15H1.75a.75.75 0 0 1-.75-.75v-2.1c0-.2.08-.39.22-.53l4.3-4.3A5.5 5.5 0 0 1 10.5 0Zm1 5.75a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z"/></svg>';
+const lockIcon = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 4a4 4 0 0 1 8 0v2h.25c.97 0 1.75.78 1.75 1.75v5.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25v-5.5C2 6.78 2.78 6 3.75 6H4Zm6.5 2V4a2.5 2.5 0 0 0-5 0v2Z"/></svg>';
+
+const offerTitle = 'Log in to demo-host with a key next time?';
+const offerBody = 'Adds a public key to <code>alice</code>\'s <code>authorized_keys</code>. Skip this if other people use this account.';
+const offerButtons = `
+  <button class="btn primary" data-a="setup">Set up key login…</button>
+  <button class="btn" data-a="notNow">Not now</button>
+  <button class="btn" data-a="never">Never for this host</button>`;
+
+function render() {
+  const v = s.variant;
+  document.getElementById('vlabel').textContent = `${v} (${VARIANTS[v]})`;
+  document.getElementById('method').value = s.method;
+
+  // Header
+  let header = `<span class="name">demo-host</span><span class="where" id="where">alice@demo-host.example.com</span>`;
+  if (v === 'A') header = header.replace('id="where"', `id="where" class="where hastip" tabindex="0" data-tip="${METHOD_TEXT[s.method]}"`);
+  if (v === 'B' || v === 'D') header += `<button class="icon-btn" id="lock" aria-label="How this Tab logged in">${s.method.startsWith('key') ? keyIcon : lockIcon}</button>`;
+  if ((v === 'C' || v === 'D') && s.offer) header += `<button class="chip" id="chip">${keyIcon} Key login?</button>`;
+  document.getElementById('header').innerHTML = header;
+
+  // Terminal + offer
+  let main = '';
+  if (v === 'B' && s.offer)
+    main += `<div class="strip" role="region" aria-label="Key login offer"><span class="text">${offerTitle} <small>Skip it if other people use <code>alice</code>.</small></span>${offerButtons}</div>`;
+  main += `<pre class="term">Last login: Thu Nov 12 17:02:11 2026 from 192.0.2.21
+alice@demo-host:~$ ls
+deploy  logs  notes.txt
+alice@demo-host:~$ <span class="dim">█</span></pre>`;
+  if (v === 'A' && s.offer)
+    main += `<section class="question" aria-label="Key login offer"><h3>${offerTitle}</h3><p>${offerBody}</p><div class="actions">${offerButtons}</div></section>`;
+  document.getElementById('terminals').innerHTML = main;
+
+  // Layered popups
+  let layer = '';
+  const at = (el, dx = 0, dy = 4) => { const r = el.getBoundingClientRect(); return `left:${r.left + dx}px; top:${r.bottom + dy}px`; };
+  if (s.open === 'popover') layer = `<div class="popover" style="${at(document.getElementById('lock'), -280)}"><p><strong style="color:var(--fg)">${METHOD_TEXT[s.method]}</strong></p><p>Host key ED25519 SHA256:q3x…9Lk, accepted from known_hosts.</p>${s.method.startsWith('key') ? '' : '<button class="link" data-a="setup">Set up key login…</button>'}</div>`;
+  if (s.open === 'chipmenu') layer = `<div class="popover" style="${at(document.getElementById('chip'), -200)}"><p>${offerBody}</p><div style="display:flex; flex-direction:column; gap:6px">${offerButtons}</div></div>`;
+  if (s.open === 'menu') {
+    const info = v === 'C' ? `<button disabled>${METHOD_TEXT[s.method]}</button><hr>` : '';
+    layer = `<div class="menu" style="${s.menuPos}">${info}<button data-a="setup">Set up key login…</button><button>Reconnect</button><button>Duplicate Tab</button><hr><button>Close Tab</button></div>`;
+  }
+  if (s.open === 'setup') layer = setupDialog();
+  document.getElementById('layer').innerHTML = layer;
+
+  document.getElementById('state').textContent = JSON.stringify({
+    variant: v, method: s.method,
+    'offer on this Tab': s.offer,
+    'notNow (memory)': s.notNow,
+    'declined (settings.json)': s.declined,
+    'offer on next new Tab': offerAllowed(),
+    log: s.log.slice(-4),
+  }, null, 1);
+}
+
+function setupDialog() {
+  const u = s.setup;
+  const file = u.choice === 'new' ? NEW_KEY : u.key;
+  const radio = (val, label) => `<label class="opt"><input type="radio" name="choice" value="${val}" ${u.choice === val ? 'checked' : ''} ${u.steps ? 'disabled' : ''}> ${label}</label>`;
+  let body = `<p class="muted">Adds a key for <code>alice@demo-host</code>. Other people who use this account will see the line.</p>
+    <div class="opts">${radio('existing', 'Use an existing key')}`;
+  if (u.choice === 'existing')
+    body += `<div class="keys">${KEYS.map((k) => `<label class="opt sub"><input type="radio" name="key" value="${k.file}" ${u.key === k.file ? 'checked' : ''} ${u.steps ? 'disabled' : ''}> <code>${k.file}</code> <span class="muted">${k.type} ${k.fp}${k.agent ? ' · in agent' : ''}</span></label>`).join('')}</div>`;
+  body += `${radio('new', 'Create a new key')}`;
+  if (u.choice === 'new') body += `<div class="keys muted">ED25519, no passphrase, saved as <code>${NEW_KEY}</code></div>`;
+  body += `</div>`;
+  if (u.choice)
+    body += `<p class="muted" style="margin-top:12px">Appends to <code>~/.ssh/authorized_keys</code> on the host:</p><pre class="line">${lineFor(file)}</pre>`;
+  if (u.steps)
+    body += `<ul class="checklist">${u.steps.map((st) => `<li class="${st.status}"><span class="mark">${{ ok: '✓', fail: '✗', run: '…', skip: '–', wait: '○' }[st.status]}</span> ${st.text}${st.reason ? `<div class="reason">${st.reason}</div>` : ''}</li>`).join('')}</ul>`;
+  const actions = !u.steps
+    ? `<button class="btn" data-close>Cancel</button><button class="btn primary" data-run ${u.choice ? '' : 'disabled'}>Add key</button>`
+    : `<button class="btn" data-close ${u.done ? '' : 'disabled'}>Close</button>`;
+  return `<div class="modal-back"><div class="modal" role="dialog" aria-label="Key login setup"><h2>Set up key login for demo-host</h2>${body}<div class="modal-actions">${actions}</div></div></div>`;
+}
+
+function runSetup() {
+  const u = s.setup;
+  const file = u.choice === 'new' ? NEW_KEY : u.key;
+  const o = s.outcome;
+  u.steps = [
+    { text: 'Host accepts key logins', status: 'wait' },
+    ...(u.choice === 'new' ? [{ text: `Created <code>${NEW_KEY}</code>`, status: 'wait' }] : []),
+    { text: 'Added to <code>~/.ssh/authorized_keys</code>', status: 'wait' },
+    { text: `Logged in with <code>${file}</code>`, status: 'wait' },
+    { text: 'Saved session updated', status: 'wait' },
+  ];
+  const results = u.steps.map(() => ['ok']);
+  const add = u.choice === 'new' ? 2 : 1;
+  const stopAt = (n, reason) => { results[n] = ['fail', reason]; for (let k = n + 1; k < results.length; k++) results[k] = ['skip']; };
+  if (o === 'nopubkey') stopAt(0, 'This host only allows <code>password,keyboard-interactive</code> logins. Nothing changed.');
+  if (o === 'perms') stopAt(0, '<code>~/.ssh</code> is writable by its group (<code>drwxrwxr-x</code>), so sshd ignores <code>authorized_keys</code> there. Run <code>chmod 700 ~/.ssh</code> on the host, then try again. Nothing changed.');
+  if (o === 'present') {
+    u.steps[0].text = 'Host accepts key logins, and already accepts this key';
+    if (u.choice === 'new') results[1] = ['skip'];
+    results[add] = ['skip']; results[add + 1] = ['skip'];
+  }
+  if (o === 'readonly') {
+    results[add] = ['fail', "Can't write <code>~/.ssh/authorized_keys</code>: Permission denied. Nothing changed on the host or in the Saved session."];
+    for (let i = add + 1; i < results.length; i++) results[i] = ['skip'];
+  }
+  if (o === 'refused') {
+    results[add + 1] = ['fail', `The host refused the key, so the line this run added was removed from <code>~/.ssh/authorized_keys</code>. The Saved session is unchanged. sshd may read keys from another file (<code>AuthorizedKeysFile</code>) or block key logins for this account.`];
+    results[add + 2] = ['skip'];
+  }
+  if (o === 'conflict')
+    results[add + 2] = ['fail', '<code>slop-term.conf</code> changed outside slop-term. The key works, but the Saved session is unchanged. Run setup again to retry.'];
+  let i = 0;
+  const tick = () => {
+    if (i > 0) { const [st, reason] = results[i - 1]; Object.assign(u.steps[i - 1], { status: st, reason }); if (st === 'fail') { finish(false); return; } }
+    if (i === u.steps.length) return finish(true);
+    if (results[i][0] === 'skip') { u.steps[i].status = 'skip'; i++; return tick(); }
+    u.steps[i].status = 'run'; i++; render(); setTimeout(tick, 600);
+  };
+  const finish = (ok) => {
+    u.steps.forEach((st) => { if (st.status === 'wait') st.status = 'skip'; });
+    u.done = true;
+    if (ok) { s.keyFile = file; s.log.push('setup ok: open a New Tab'); } else s.log.push('setup failed: ' + o);
+    render();
+  };
+  tick();
+}
+
+function setVariant(v) {
+  s.variant = v; s.open = null;
+  const u = new URL(location.href); u.searchParams.set('variant', v); history.replaceState(null, '', u);
+  render();
+}
+const step = (d) => setVariant(keys[(keys.indexOf(s.variant) + d + keys.length) % keys.length]);
+document.getElementById('prev').onclick = () => step(-1);
+document.getElementById('next').onclick = () => step(1);
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (e.key === 'ArrowLeft') step(-1);
+  if (e.key === 'ArrowRight') step(1);
+  if (e.key === 'Escape') { s.open = null; render(); }
+});
+document.getElementById('method').onchange = (e) => { s.method = e.target.value; s.log.push('method: ' + s.method + ' (open a New Tab)'); render(); };
+document.getElementById('outcome').onchange = (e) => { s.outcome = e.target.value; render(); };
+document.addEventListener('change', (e) => {
+  if (!s.setup || s.setup.steps) return;
+  if (e.target.name === 'choice') { s.setup.choice = e.target.value; render(); }
+  if (e.target.name === 'key') { s.setup.key = e.target.value; render(); }
+});
+document.querySelectorAll('[data-sim]').forEach((b) => (b.onclick = () => sim(b.dataset.sim)));
+
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-a]');
+  if (a) return answer(a.dataset.a);
+  if (e.target.closest('[data-close]')) { s.open = null; return render(); }
+  if (e.target.closest('[data-run]')) return runSetup();
+  if (e.target.closest('#lock')) { s.open = s.open === 'popover' ? null : 'popover'; return render(); }
+  if (e.target.closest('#chip')) { s.open = s.open === 'chipmenu' ? null : 'chipmenu'; return render(); }
+  if (s.open && !e.target.closest('.popover, .menu, .modal')) { s.open = null; render(); }
+});
+document.getElementById('tabrow').addEventListener('contextmenu', (e) => {
+  e.preventDefault(); s.open = 'menu'; s.menuPos = `left:${e.clientX}px; top:${e.clientY}px`; render();
+});
+
+sim('newTab');
+</script>
+</body>
+</html>
